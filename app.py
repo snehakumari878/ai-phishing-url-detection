@@ -19,12 +19,21 @@ model = bundle["model"]
 features = bundle["features"]
 
 def inspect_raw_url(raw_url: str) -> dict:
-    url = raw_url.strip()
+    # Handle markdown links like [url](url), brackets, or quotes
+    md_match = re.search(r"\]\((https?://[^)\s]+)\)", raw_url)
+    url = md_match.group(1) if md_match else raw_url.strip().strip("<>\"'")
+    if url.startswith("[") and "](" in url and url.endswith(")"):
+        url = url.split("](", 1)[1][:-1].strip()
+
     parsed = urlparse(url if "://" in url else "http://" + url)
-    host = parsed.hostname or ""
+    host = (parsed.hostname or "").lower()
     has_ip = bool(re.fullmatch(r"(?:\d{1,3}\.){3}\d{1,3}", host))
     parts = [p for p in host.split(".") if p]
     subdomains = max(len(parts) - 2, 0) if len(parts) >= 2 else 0
+
+    scheme_end = url.find("://")
+    after_scheme = url[scheme_end + 3 :] if scheme_end != -1 else url
+    has_double_slash_redirect = "//" in after_scheme
 
     signals = {
         "HTTPS_Used": parsed.scheme.lower() == "https",
@@ -33,7 +42,7 @@ def inspect_raw_url(raw_url: str) -> dict:
         "Has_IP_Address": has_ip,
         "Subdomain_Count": subdomains,
         "Has_Hyphen_In_Domain": "-" in host,
-        "Double_Slash_Redirect": url.find("//", 8) != -1,
+        "Double_Slash_Redirect": has_double_slash_redirect,
     }
 
     risk = 0
@@ -57,7 +66,6 @@ def inspect_raw_url(raw_url: str) -> dict:
 
 tab1, tab2, tab3 = st.tabs(["Risk Analyzer & SHAP", "Model Metrics", "Raw URL Inspector"])
 
-# TAB 1: Existing ML Predictor + Threshold Slider
 with tab1:
     st.sidebar.header("Feature Inputs (-1, 0, 1)")
     values = {f: st.sidebar.selectbox(f, options=[-1, 0, 1], index=2) for f in features}
@@ -82,7 +90,6 @@ with tab1:
         st.subheader("Explainability (SHAP Summary)")
         st.image("shap_summary.png", use_container_width=True)
 
-# TAB 2: Deduplicated Test Set Metrics
 with tab2:
     st.subheader("Model Comparison (Deduplicated Test Set: 5,849 Unique Records)")
     metrics_df = pd.DataFrame([
@@ -96,7 +103,6 @@ with tab2:
         "(higher recall, fewer false negatives) at the cost of more false alarms."
     )
 
-# TAB 3: Raw URL Inspector
 with tab3:
     st.subheader("Raw URL Signal Inspector")
     raw_url = st.text_input("Paste any URL to check basic signals", placeholder="http://192.168.1.1/login@bank-verify")
